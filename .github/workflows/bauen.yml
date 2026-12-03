@@ -2,12 +2,12 @@
 # v<Version>. Den Quellcode holt der Workflow aus dem privaten Repository der App mit einem Deploy-Key, der nur lesen
 # darf (Secret SCHAEFEREI_SOURCE_KEY).
 #
-# Signiert wird hier nichts: Das Manifest signiert der Hersteller außerhalb von GitHub und veröffentlicht erst dann
-# (bestell-app/windows/ausliefern.py im Repository der App). Wer dieses Konto übernimmt, kann so keinem Büro-PC ein
-# Update unterschieben.
+# Signiert wird hier nichts: Das Manifest signiert der Hersteller außerhalb von GitHub, nur für ein Setup, das dieser
+# Workflow selbst hochgeladen hat, und veröffentlicht erst dann (bestell-app/windows/ausliefern.py im Repository der
+# App). Wer danach Setup oder Manifest austauscht, kommt nicht durch: Die App prüft Signatur, Größe und SHA-256.
 name: Bauen
-# Am Namen erkennt ausliefern.py seinen Lauf.
-run-name: Bauen ${{ inputs.version }}
+# An Version und Commit im Namen erkennt ausliefern.py seinen Lauf.
+run-name: Bauen ${{ inputs.version }} ${{ inputs.ref }}
 
 on:
   workflow_dispatch:
@@ -63,10 +63,15 @@ jobs:
       - name: Installieren, prüfen, aktualisieren, deinstallieren
         shell: pwsh
         run: ./bestell-app/windows/freigabe.ps1
-      # Die Prüfung oben nutzt Test-Setups mit Wegwerf-Schlüssel; dieses ist das Setup, das ausgeliefert wird.
+      # Die Prüfung oben nutzt Test-Setups mit Wegwerf-Schlüssel; dieses ist das Setup, das ausgeliefert wird. Es
+      # installiert wie beim ersten Mal: Die Daten der Prüfung (Testmodell, Datenbank) kommen vorher weg.
       - name: Setup zum Ausliefern installieren, /health prüfen, deinstallieren
         shell: pwsh
         run: |
+          Remove-Item -Recurse -Force "$env:ProgramData\Schaeferei", "$env:ProgramFiles\Schaeferei" -ErrorAction SilentlyContinue
+          # Ohne Karte lüde der Dienst beim ersten Start die Straßenkarte von Deutschland; das braucht die Probe nicht.
+          New-Item -ItemType Directory "$env:ProgramData\Schaeferei" | Out-Null
+          (Get-Content -Raw bestell-app\windows\env.vorlage) + "`nKARTE_AUTOMATISCH=0`n" | Set-Content -NoNewline -Encoding utf8 "$env:ProgramData\Schaeferei\.env"
           $p = Start-Process -Wait -PassThru "auslieferung\Schaeferei-Setup-$env:VERSION.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
           if ($p.ExitCode) { throw "Setup endete mit $($p.ExitCode)" }
           $installiert = (Get-Content -Raw "$env:ProgramFiles\Schaeferei\VERSION").Trim()
@@ -74,12 +79,18 @@ jobs:
           $ende = (Get-Date).AddMinutes(5)
           $gesund = $null
           do {
-            try { $gesund = Invoke-RestMethod http://127.0.0.1:8300/health -TimeoutSec 5 } catch { Start-Sleep 3 }
+            try { $gesund = Invoke-RestMethod http://127.0.0.1:8300/health -TimeoutSec 5 } catch { }
+            if (-not $gesund.ok) { Start-Sleep 3 }
           } until ($gesund.ok -or (Get-Date) -gt $ende)
           if (-not $gesund.ok) { throw "/health antwortet nicht" }
           "Setup $env:VERSION installiert, /health ok"
           $p = Start-Process -Wait -PassThru "$env:ProgramFiles\Schaeferei\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
           if ($p.ExitCode) { throw "Deinstallation endete mit $($p.ExitCode)" }
+          # unins000.exe startet sich als Kopie neu und kehrt vor dem Ende zurück; fertig ist es, wenn es weg ist.
+          $ende = (Get-Date).AddSeconds(60)
+          while ((Test-Path "$env:ProgramFiles\Schaeferei\unins000.exe") -and (Get-Date) -lt $ende) { Start-Sleep 2 }
+          if (Test-Path "$env:ProgramFiles\Schaeferei\unins000.exe") { throw "Deinstallation nach 60 s nicht fertig" }
+          if (Get-Service Schaeferei -ErrorAction SilentlyContinue) { throw "Dienst Schaeferei nach der Deinstallation noch da" }
       - name: Entwurf
         shell: pwsh
         env:
