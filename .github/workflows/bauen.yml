@@ -63,6 +63,18 @@ jobs:
       - name: Installieren, prüfen, aktualisieren, deinstallieren
         shell: pwsh
         run: ./bestell-app/windows/freigabe.ps1
+      - name: Protokolle der Prüfung
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-protokolle-pruefung
+          path: |
+            C:\ProgramData\schaeferei-*.log
+            C:\ProgramData\Schaeferei\logs
+            C:\ProgramData\schaeferei-verwaltung-*
+            C:\Program Files\Schaeferei\verwaltung\*.log
+            C:\Program Files\Schaeferei\verwaltung\ergebnis.json
+          if-no-files-found: ignore
       # Die Prüfung oben nutzt Test-Setups mit Wegwerf-Schlüssel; dieses ist das Setup, das ausgeliefert wird. Es
       # installiert wie beim ersten Mal: Die Daten der Prüfung (Testmodell, Datenbank) kommen vorher weg.
       - name: Setup zum Ausliefern installieren, /health prüfen, deinstallieren
@@ -103,7 +115,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: windows-protokolle
+          name: windows-protokolle-setup
           path: |
             C:\ProgramData\schaeferei-*.log
             C:\ProgramData\Schaeferei\logs
