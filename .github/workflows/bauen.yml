@@ -1,0 +1,85 @@
+# Baut das Setup der Bestell-App auf einem frischen Windows von GitHub, prüft es und legt es in einen Entwurf
+# v<Version>. Den Quellcode holt der Workflow aus dem privaten Repository der App mit einem Deploy-Key, der nur lesen
+# darf (Secret SCHAEFEREI_SOURCE_KEY).
+#
+# Signiert wird hier nichts: Das Manifest signiert der Hersteller außerhalb von GitHub und veröffentlicht erst dann
+# (bestell-app/windows/ausliefern.py im Repository der App). Wer dieses Konto übernimmt, kann so keinem Büro-PC ein
+# Update unterschieben.
+name: Bauen
+# Am Namen erkennt ausliefern.py seinen Lauf.
+run-name: Bauen ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit im Repository der App
+        required: true
+      version:
+        description: Version des Setups, etwa 1.0.87
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bauen-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  bauen:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      REF: ${{ inputs.ref }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Quellcode holen
+        uses: actions/checkout@v4
+        with:
+          repository: Apfelkringel/schaeferei-nesges
+          ref: ${{ inputs.ref }}
+          ssh-key: ${{ secrets.SCHAEFEREI_SOURCE_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: bestell-app/windows/build/cache
+          key: windows-paket-${{ hashFiles('bestell-app/windows/paket.json', 'bestell-app/windows/requirements-windows.txt') }}
+      - name: Inno Setup
+        run: choco install innosetup --version=6.6.1 --allow-downgrade --no-progress -y
+      - name: Setup zum Ausliefern
+        shell: pwsh
+        run: |
+          if ($env:VERSION -notmatch '^\d+(\.\d+){1,2}$') { throw "keine Version: $env:VERSION" }
+          python bestell-app/windows/bauen.py --version $env:VERSION
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$env:VERSION" "/DPaketDir=$PWD\bestell-app\windows\build\paket" "/O$PWD\auslieferung" "/FSchaeferei-Setup-$env:VERSION" bestell-app\windows\schaeferei.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash "auslieferung\Schaeferei-Setup-$env:VERSION.exe" | Format-List Algorithm, Hash
+          "Schäferei Nesges $env:VERSION aus $env:REF" >> $env:GITHUB_STEP_SUMMARY
+      - name: Installieren, prüfen, aktualisieren, deinstallieren
+        shell: pwsh
+        run: ./bestell-app/windows/freigabe.ps1
+      - name: Entwurf
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$env:VERSION" "auslieferung\Schaeferei-Setup-$env:VERSION.exe" --draft -R "$env:GITHUB_REPOSITORY" `
+            --title "Schäferei Nesges $env:VERSION" --notes "Stand $env:REF des Repositorys der App, geprüft im Lauf $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID."
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Protokolle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-protokolle
+          path: |
+            C:\ProgramData\schaeferei-*.log
+            C:\ProgramData\Schaeferei\logs
+            C:\ProgramData\schaeferei-verwaltung-*
+            C:\Program Files\Schaeferei\verwaltung\*.log
+            C:\Program Files\Schaeferei\verwaltung\ergebnis.json
+          if-no-files-found: ignore
