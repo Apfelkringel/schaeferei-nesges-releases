@@ -2,6 +2,10 @@
 # v<Version>. Den Quellcode holt der Workflow aus dem privaten Repository der App mit einem Deploy-Key, der nur lesen
 # darf (Secret SCHAEFEREI_SOURCE_KEY).
 #
+# Das Repository ist öffentlich, der Code nicht: Das Setup liegt hier nur im Entwurf, den nur der Hersteller sieht.
+# ausliefern.py verschlüsselt es vor dem Veröffentlichen, löscht den Klartext und danach diesen Lauf samt Protokollen.
+# Protokolle der Prüfung lädt der Lauf nur hoch, wenn er scheitert, und nur für drei Tage.
+#
 # Signiert wird hier nichts: Das Manifest signiert der Hersteller außerhalb von GitHub, nur für ein Setup, das dieser
 # Workflow selbst hochgeladen hat, und veröffentlicht erst dann (bestell-app/windows/ausliefern.py im Repository der
 # App). Wer danach Setup oder Manifest austauscht, kommt nicht durch: Die App prüft Signatur, Größe und SHA-256.
@@ -64,7 +68,7 @@ jobs:
         shell: pwsh
         run: ./bestell-app/windows/freigabe.ps1
       - name: Protokolle der Prüfung
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: windows-protokolle-pruefung
@@ -75,6 +79,7 @@ jobs:
             C:\Program Files\Schaeferei\verwaltung\*.log
             C:\Program Files\Schaeferei\verwaltung\ergebnis.json
           if-no-files-found: ignore
+          retention-days: 3
       # Die Prüfung oben nutzt Test-Setups mit Wegwerf-Schlüssel; dieses ist das Setup, das ausgeliefert wird. Es
       # installiert wie beim ersten Mal: Die Daten der Prüfung (Testmodell, Datenbank) kommen vorher weg.
       - name: Setup zum Ausliefern installieren, /health prüfen, deinstallieren
@@ -112,7 +117,7 @@ jobs:
             --title "Schäferei Nesges $env:VERSION" --notes "Stand $env:REF des Repositorys der App, geprüft im Lauf $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID."
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Protokolle
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: windows-protokolle-setup
@@ -123,3 +128,4 @@ jobs:
             C:\Program Files\Schaeferei\verwaltung\*.log
             C:\Program Files\Schaeferei\verwaltung\ergebnis.json
           if-no-files-found: ignore
+          retention-days: 3
